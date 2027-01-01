@@ -62,6 +62,8 @@ jobs:
           cache: ${{ inputs.cache }}
       - name: App and tests
         id: app
+        env:
+          VARIANT: debug # experiment branch only: adb's run-as can then read the logs
         run: |
           sh build.sh
           echo "sha256=$(sha256sum build/droidmony.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
