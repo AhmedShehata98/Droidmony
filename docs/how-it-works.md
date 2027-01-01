@@ -9,6 +9,7 @@ The method is the one iDroid (github.com/tiann/iDroid) made known for Android on
 | Start of a program | `runtime/main.cc` | maps program and C library, builds the stack, enters it. Every `exec` starts the runtime again with the program as argument |
 | Calls | `shared/.../Firmware.kt`, `runtime/entry.S`, `runtime/sys.cc` | system call sites in HarmonyOS' C library whose answer has to be ours are rewritten to call the runtime; the others stay as they are and cost nothing extra |
 | Net under it | `runtime/filter.cc` | seccomp catches the same calls made from any other place and answers them in a signal handler |
+| Older processors (experimental) | `runtime/ill.cc` | where HWCAP lacks LSE or pointer authentication, such an instruction raises SIGILL and is done by the runtime; each kind is named in `rt.log` with its file and offset. A trap costs far more than the instruction |
 | Binder, tokens | `runtime/binder.cc` | HarmonyOS' own service manager needs its own binder. Queues and buffers are in shared memory, a message is copied once, threads sleep on futexes, files travel over a socket, a dead process is noticed by a helper (`msh -d`) |
 | Devices, SELinux | `runtime/dev.cc` | ashmem on memfd; SELinux answers "on" and refuses nothing, labels are kept but not enforced |
 | Paths, users, sockets | `runtime/sys.cc` | "/" is a folder; every process has its own table of mounts, so an app of HarmonyOS sees its sandbox; uids are remembered, not real; socket files become names without files |

@@ -35,6 +35,22 @@ static void tell(u32 insn,u64 pc,bool done){ static u64 traps; static u32 kinds,
     if(__atomic_fetch_or(&kinds,1u<<k,__ATOMIC_RELAXED)&1u<<k)return; } else if(__atomic_fetch_add(&left,1,__ATOMIC_RELAXED)>=4)return;
   char where[256]; u64 off; place(pc,where,sizeof where,off);
   say("msh: ill %s %s insn=%x at %s+0x%x pc=%x prog=%s pid=%d\n",names[k],done?"done":"NOT DONE",(u64)insn,where,off,pc,prog?prog:"?",(u64)sc(N_getpid)); }
+// ---- atomics ---- ARMv8.1's are done with the exclusive loads and stores of 8.0, always with the strongest order there is. One block of assembly each: nothing
+// may touch memory between the load and the store. lg: 0 to 3 for 1 to 8 bytes. Gives what was there; it has been replaced if that equals e.
+static u64 cas(u64 a,u64 e,u64 d,int lg){ u64 o; u32 fail;
+#define CAS(s,w) asm volatile("1: ldaxr" s " %" w "0,[%2]\n cmp %" w "0,%" w "3\n b.ne 2f\n stlxr" s " %w1,%" w "4,[%2]\n cbnz %w1,1b\n b 3f\n2: clrex\n3: dmb ish":"=&r"(o),"=&r"(fail):"r"(a),"r"(e),"r"(d):"memory","cc")
+  switch(lg){ case 0: CAS("b","w"); break; case 1: CAS("h","w"); break; case 2: CAS("","w"); break; default: CAS("","x"); }
+#undef CAS
+  return o; }
+// two words of 4 or 8 bytes; e becomes what was there. A pair of 8 bytes is only known to have been read as one once it has been stored, so it is written back where it differs
+static void casp(u64 a,u64*e,const u64*d,bool wide){ u64 o0,o1; u32 fail;
+#define CASP(w) asm volatile("1: ldaxp %" w "0,%" w "1,[%3]\n cmp %" w "0,%" w "4\n ccmp %" w "1,%" w "5,#0,eq\n b.ne 2f\n stlxp %w2,%" w "6,%" w "7,[%3]\n cbnz %w2,1b\n b 3f\n2: stlxp %w2,%" w "0,%" w "1,[%3]\n cbnz %w2,1b\n3: dmb ish":"=&r"(o0),"=&r"(o1),"=&r"(fail):"r"(a),"r"(e[0]),"r"(e[1]),"r"(d[0]),"r"(d[1]):"memory","cc")
+  if(wide)CASP("x"); else CASP("w");
+#undef CASP
+  e[0]=o0; e[1]=o1; }
+// what LDADD, LDCLR, LDEOR, LDSET, LDSMAX, LDSMIN, LDUMAX, LDUMIN and SWP leave in memory
+static u64 result(u32 op,u64 old,u64 v,int lg){ const int up=64-(8<<lg); const i64 a=(i64)(old<<up),b=(i64)(v<<up);
+  switch(op){ case 0: return old+v; case 1: return old&~v; case 2: return old^v; case 3: return old|v; case 4: return a>b?old:v; case 5: return a<b?old:v; case 6: return old>v?old:v; case 7: return old<v?old:v; default: return v; } }
 // ---- doing it ---- on the interrupted registers; false: not one of ours
 static bool emulate(u32 n,Uc*u){
   const u32 rd=n&31,rn=(n>>5)&31,rm=(n>>16)&31;
@@ -49,6 +65,14 @@ static bool emulate(u32 n,Uc*u){
     if((n&0xfffff81fu)==0xd63f081fu||(n&0xfffff800u)==0xd73f0800u){ const u64 to=reg(rn); u->x[30]=u->pc+4; u->pc=to; return true; }   // blraa*, blrab*
     if((n&0xff200400u)==0xf8200400u){ const i64 off=(i64)((u64)(((n>>22)&1)<<9|((n>>12)&511))<<54)>>51;                    // ldraa, ldrab: 10 bits with sign, times 8
       const u64 a=base(rn)+off; set(rd,*(const u64*)a); if(n&0x800u){ if(rn<31)u->x[rn]=a; else u->sp=a; } u->pc+=4; return true; }
+  }
+  if(ill_miss&MISS_LSE){
+    const int lg=n>>30; const u64 mask=~0ul>>(64-(8<<lg));
+    if((n&0x3f200c00u)==0x38200000u&&((n>>12)&15)<=8){ const u32 op=(n>>12)&15; const u64 a=base(rn),v=reg(rm)&mask; u64 old=0;   // ld<op>, st<op>, swp
+      for(;;){ const u64 seen=cas(a,old,result(op,old,v,lg)&mask,lg); if(seen==old)break; old=seen; } set(rd,old); u->pc+=4; return true; }
+    if((n&0x3fa07c00u)==0x08a07c00u){ set(rm,cas(base(rn),reg(rm)&mask,reg(rd)&mask,lg)); u->pc+=4; return true; }   // cas
+    if((n&0xbfa17c01u)==0x08207c00u){ const bool wide=n&0x40000000u; const u64 m=wide?~0ul:0xfffffffful; u64 e[2]={reg(rm)&m,reg(rm+1)&m}; const u64 d[2]={reg(rd)&m,reg(rd+1)&m};   // casp
+      casp(base(rn),e,d,wide); set(rm,e[0]); set(rm+1,e[1]); u->pc+=4; return true; }
   }
   // pacga: a sum over two registers that programs compare with an earlier one. The same for the same two, in every process; the low half is zero as on the processor.
   if((ill_miss&MISS_PACG)&&(n&0xffe0fc00u)==0x9ac03000u){ u64 h=(reg(rn)^0x6a09e667f3bcc908ul)*0x9e3779b97f4a7c15ul; h=(h^(h>>29)^base(rm))*0xbf58476d1ce4e5b9ul; h^=h>>31; set(rd,h&0xffffffff00000000ul); u->pc+=4; return true; }
