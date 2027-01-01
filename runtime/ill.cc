@@ -29,6 +29,19 @@ static void place(u64 pc,char*name,int cap,u64&off){ memcpy(name,"?",2); off=0; 
   sc(N_close,f); }
 static void tell(u32 insn,u64 pc){ static u32 told; if(__atomic_fetch_add(&told,1,__ATOMIC_RELAXED)>=8)return; char where[256]; u64 off; place(pc,where,sizeof where,off);
   say("msh: ill %s insn=%x at %s+0x%x pc=%x prog=%s pid=%d\n",kind(insn),(u64)insn,where,off,pc,prog?prog:"?",(u64)sc(N_getpid)); }
+// ---- the guest's own action ---- The kernel's one for SIGILL stays ours; what HarmonyOS asks for is kept here and gets every SIGILL that is not ours, on the same
+// frame, with the same siginfo and registers. Of its flags, the alternate stack and the restart of calls have to be the kernel's too.
+static Ksa guest;
+enum:u64{ SA_SIGINFO_=4,SA_RESTORER_=0x04000000,SA_ONSTACK_=0x08000000,SA_RESTART_=0x10000000,SA_NODEFER_=0x40000000,SA_RESETHAND_=0x80000000 };
+static void on_ill(int sig,Info*i,Uc*u);
+static void arm(){ Ksa a={(void*)on_ill,SA_SIGINFO_|SA_NODEFER_|SA_RESTORER_|(guest.flags&(SA_ONSTACK_|SA_RESTART_)),(void*)rt_sigreturn,0}; sc(N_sigaction,4,(u64)&a,0,8); }   // NODEFER: a handler of the guest may use these instructions itself
+long ill_sigaction(u64 act,u64 old,u64 size,bool mine){ if(size!=8)return -EINVAL; Ksa a; if(act)memcpy(&a,(void*)act,sizeof a); if(old)memcpy((void*)old,&guest,sizeof guest); if(act&&mine){ guest=a; arm(); } return 0; }
+static void pass(int sig,Info*i,Uc*u){ const Ksa g=guest; const u64 h=(u64)g.h;
+  if(h==1&&i->code<=0)return;   // ignored, and sent by a program
+  if(h<=1){ Ksa d={0,0,0,0}; sc(N_sigaction,(u64)sig,(u64)&d,0,8); if(i->code<=0){ sc(N_tgkill,(u64)sc(N_getpid),(u64)sc(N_gettid),(u64)sig); } return; }   // an instruction comes again by itself and ends the program at its place
+  if(g.flags&SA_RESETHAND_)guest.h=0;
+  const u64 m=g.mask&~keep_sigs(); if(m)sc(N_sigprocmask,0,(u64)&m,0,8);   // until it returns: sigreturn puts the mask back
+  ((void(*)(int,Info*,Uc*))g.h)(sig,i,u); }
 // ---- the signal ----
 static void on_ill(int sig,Info*i,Uc*u){
   u32 insn=0xffffffffu; const bool read=i->code>0&&!(u->pc&3)&&kread(u->pc,&insn,4);
@@ -42,8 +55,6 @@ static void on_ill(int sig,Info*i,Uc*u){
     if(hit){ u->pstate&=~(3ul<<10); static u32 nf; if(__atomic_fetch_add(&nf,1,__ATOMIC_RELAXED)<4)say("msh: fpac-fix prog=%s pid=%d pc=%x\n",prog?prog:"?",(u64)sc(N_getpid),orig_pc); return; }
   }
   if(read&&ill_miss)tell(insn,u->pc);
-  Ksa d={0,0,0,0}; sc(N_sigaction,(u64)sig,(u64)&d,0,8);
-  u64 m=1ul<<((u32)sig-1); sc(N_sigprocmask,1,(u64)&m,0,8);
-  sc(N_tgkill,(u64)sc(N_getpid),(u64)sc(N_gettid),(u64)sig); }
-void install_sigill(){ Ksa a={(void*)on_ill,0x4|0x40000000|0x04000000,(void*)rt_sigreturn,0}; sc(N_sigaction,4,(u64)&a,0,8); u64 m=1ul<<3; sc(N_sigprocmask,1,(u64)&m,0,8); }
+  pass(sig,i,u); }
+void install_sigill(){ arm(); u64 m=1ul<<3; sc(N_sigprocmask,1,(u64)&m,0,8); }
 void ill_setup(u64 hwcap){ ill_miss=(hwcap&(1ul<<8)?0:MISS_LSE)|(hwcap&(1ul<<30)?0:MISS_PAC)|(hwcap&(1ul<<31)?0:MISS_PACG); if(ill_miss)install_sigill(); }
