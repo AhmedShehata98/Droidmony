@@ -1,5 +1,6 @@
 // Start of a process: maps the program and its (patched) C library, builds the stack a HarmonyOS program expects, enters it.
 #include "arena.h"
+#include "ill.h"
 void daemon_main();
 #include <stdarg.h>
 struct __attribute__((packed,may_alias)) U8{ u64 v; };
@@ -38,6 +39,7 @@ extern "C" void rt_main(u64*sp){ int argc=(int)sp[0]; char**av=(char**)(sp+1); i
   // Disable user PAC keys via PR_PAC_SET_ENABLED_KEYS when PACA is advertised; only fall back to SIGILL recovery if the kernel rejects the prctl.
   install_sigsys();
   if(hwcap&(1ul<<30)){ i64 pac_ctl=sc(N_prctl,60,0xf,0,0); if(pac_ctl<0)pac_ctl=sc(N_prctl,60,2,0,0); if(pac_ctl<0){ pac_trap=true; install_sigill(); } if(first)say("msh: pac hwcap=%x hwcap2=%x ctl=%d\n",hwcap,hwcap2,pac_ctl); }
+  ill_setup(hwcap); if(ill_miss&&first)say("msh: cpu lacks%s%s%s, hwcap=%x\n",hwcap&(1ul<<8)?"":" LSE",hwcap&(1ul<<30)?"":" PAC",hwcap&(1ul<<31)?"":" PACGA",hwcap);
   // Some Androids (Xiaomi's) hold an app that is just starting to the larger cores; what it starts meanwhile stays there, so all of HarmonyOS would share five cores of eight. All of them again: Android's kernel decides
   if(!inherited){ u64 all=~0ul; sc(122,0,8,(u64)&all); }
   Img m,in; in.entry=0; int e=load(av[2],m,false); if(e)die("msh: %s: error %d",av[2],(u64)(i64)-e); if(m.interp[0]&&(e=load(m.interp,in,true)))die("msh: %s: error %d",m.interp,(u64)(i64)-e);

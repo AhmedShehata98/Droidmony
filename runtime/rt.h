@@ -14,7 +14,11 @@ static inline bool eq(const char*a,const char*b){ while(*a&&*a==*b)a++,b++; retu
 static inline bool pre(const char*s,const char*p){ while(*p)if(*s++!=*p++)return false; return true; }
 void say(const char*f,...);                       // %s %d %x (64 bit)
 [[noreturn]] void die(const char*f,...);
-extern char root[256]; extern int rootlen; extern int trace; extern const char*prog; extern bool pac_trap;
-static inline u64 keep_sigs(){ return (1ul<<30)|(pac_trap?(1ul<<3):0ul); }
+extern char root[256]; extern int rootlen; extern int trace; extern const char*prog; extern bool pac_trap; extern u32 ill_miss;
+static inline u64 keep_sigs(){ return (1ul<<30)|(pac_trap||ill_miss?(1ul<<3):0ul); }   // signals the guest may neither block nor take: SIGSYS, and SIGILL where it is ours
+// as the kernel has them: a signal's facts, the interrupted registers, sigaction
+struct Info{ int sig,err,code,pad; u64 addr; int nr; u32 arch; };
+struct Uc{ u64 flags,link,ss_sp; int ss_flags,p0; u64 ss_size; u64 mask; u8 p1[120]; u64 p2; u64 fault; u64 x[31]; u64 sp,pc,pstate; };
+struct Ksa{ void*h; u64 flags; void*rest; u64 mask; };
 extern "C" i64 rt_sys(u64*x);                     // x[0..18] of the caller; the answer goes to x0
-int install_filter(); void install_sigsys(); void install_sigill(); void lone_page();
+int install_filter(); void install_sigsys(); void lone_page();
