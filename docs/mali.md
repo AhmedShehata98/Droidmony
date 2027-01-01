@@ -18,6 +18,7 @@ To find your GPU: Android's settings name the chip under "About phone", and Droi
 
 | GPU | Phone | What works | Not tried yet |
 |---|---|---|---|
+| **Mali-G76 MP16** | **Huawei Mate 30 5G** (TAS-AN00), Kirin 990 5G, 8 GB, HarmonyOS 4.2.0 / Android 12, Linux 5.10.43 | Start, home screen, settings, control center, Huawei Video portrait/landscape, physical rotation without crash, 50-60 fps (v0.3.0) | Long run, camera |
 | **Immortalis-G925 MC12** | **Xiaomi 15T Pro**, Dimensity 9400+, 12 GB, Android 17, kernel 6.6 | Start, setup guide, lock screen, home screen, settings, sound of the start | Browser, camera, films, a long run |
 | **Mali-G720** | **POCO X7 Pro**, Dimensity 8400-Ultra, Android 17, kernel 6.1 | Start, home screen (60–120 FPS), camera (Pura 70 Pro+ 7.0.0.107 SP8) | Sound, microphone, network, a long run |
 | **Mali-G715 MC7** | **Pixel 9 Pro** (Tensor G4) / **Pixel 8 Pro** (Tensor G3), Mali-G715, kbase 1.38 | Start, setup guide, home screen, settings, WLAN (Pura 70 Pro+ 7.0.0.107 SP8) | Apps, camera, a long run |
